@@ -6,15 +6,21 @@
  * lands in two slots. `test-vectors/hash.json` pins the layout byte for byte.
  */
 
+import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 
 import { SLOT_COUNT, type StudyUnit } from "./document.js";
-import { encodeUtf8 } from "./text.js";
 
 /** What the hashed message starts with: the ASCII name of the hash, then a zero byte. */
 export const SLOT_HASH_DOMAIN: Uint8Array = new TextEncoder().encode(
   "triplecloud.evaluator.v1.slot\0",
 );
+
+/** The size of the big-endian length that precedes each field of the hashed message. */
+const FIELD_LENGTH_BYTES = 4;
+
+/** 2^32 mod SLOT_COUNT: the weight of the prefix's high word in the slot. */
+const HIGH_WORD_WEIGHT = 2 ** 32 % SLOT_COUNT;
 
 /**
  * The SHA-256 digest a slot is taken from.
@@ -30,14 +36,25 @@ export function computeSlotDigest(
   unit: StudyUnit,
   unitId: string,
 ): Uint8Array {
-  const digest = createHash("sha256").update(SLOT_HASH_DOMAIN);
-  const length = new DataView(new ArrayBuffer(4));
-  for (const field of [salt, workspaceId, unit, unitId]) {
-    const encoded = encodeUtf8(field);
-    length.setUint32(0, encoded.length);
-    digest.update(new Uint8Array(length.buffer)).update(encoded);
+  const fields = [salt, workspaceId, unit, unitId];
+  // The message is assembled in one buffer and hashed in one update: a slot is computed on every
+  // model call, and each update is a call across into native code.
+  let size = SLOT_HASH_DOMAIN.length;
+  for (const field of fields) {
+    if (!field.isWellFormed()) {
+      throw new RangeError("the text holds a lone surrogate");
+    }
+    size += FIELD_LENGTH_BYTES + Buffer.byteLength(field, "utf8");
   }
-  return digest.digest();
+  const message = Buffer.allocUnsafe(size);
+  message.set(SLOT_HASH_DOMAIN);
+  let offset = SLOT_HASH_DOMAIN.length;
+  for (const field of fields) {
+    const written = message.write(field, offset + FIELD_LENGTH_BYTES, "utf8");
+    message.writeUInt32BE(written, offset);
+    offset += FIELD_LENGTH_BYTES + written;
+  }
+  return createHash("sha256").update(message).digest();
 }
 
 /**
@@ -53,6 +70,11 @@ export function computeSlot(
   unitId: string,
 ): number {
   const digest = computeSlotDigest(salt, workspaceId, unit, unitId);
-  const prefix = new DataView(digest.buffer, digest.byteOffset, 8).getBigUint64(0);
-  return Number(prefix % BigInt(SLOT_COUNT));
+  const view = new DataView(digest.buffer, digest.byteOffset, 8);
+  // (high * 2^32 + low) mod SLOT_COUNT, in Number arithmetic: every product stays below 2^53, so
+  // the prefix needs no BigInt.
+  return (
+    ((view.getUint32(0) % SLOT_COUNT) * HIGH_WORD_WEIGHT + (view.getUint32(4) % SLOT_COUNT)) %
+    SLOT_COUNT
+  );
 }
