@@ -50,8 +50,15 @@ export function applyBundleDelta(basePayload: Uint8Array, delta: BundleDelta): S
         throw new EmptyEditError();
     }
   });
+  // A plain `Uint8Array`, as the decoder gives every other payload, not a Node `Buffer`.
+  const payload = new Uint8Array(chunks.reduce((total, chunk) => total + chunk.length, 0));
+  let offset = 0;
+  for (const chunk of chunks) {
+    payload.set(chunk, offset);
+    offset += chunk.length;
+  }
   return create(SignedBundleSchema, {
-    payload: Buffer.concat(chunks),
+    payload,
     keyId: delta.keyId,
     signature: delta.signature,
     signedAt: delta.signedAt,
