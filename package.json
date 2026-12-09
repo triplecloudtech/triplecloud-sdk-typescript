@@ -1,0 +1,60 @@
+{
+  "name": "@triplecloud/sdk",
+  "version": "0.1.0",
+  "description": "The TripleCloud SDK for TypeScript: the config evaluator and the agent runtime.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/triplecloudtech/triplecloud-sdk-typescript.git"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/sdk/index.d.ts",
+      "import": "./dist/sdk/index.js"
+    },
+    "./evaluator": {
+      "types": "./dist/evaluator/index.d.ts",
+      "import": "./dist/evaluator/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "format": "prettier --check .",
+    "test": "vitest run",
+    "generate:proto": "buf generate",
+    "check:vendored": "node scripts/check-vendored.ts"
+  },
+  "triplecloud": {
+    "vendored": {
+      "repository": "triplecloudtech/triplecloud-sdk-rust",
+      "commit": "fad040841be56967b0421c06682218e0947a39cd",
+      "paths": [
+        "proto",
+        "test-vectors"
+      ]
+    }
+  },
+  "dependencies": {
+    "@bufbuild/protobuf": "2.17.0"
+  },
+  "devDependencies": {
+    "@bufbuild/buf": "1.76.0",
+    "@bufbuild/protoc-gen-es": "2.17.0",
+    "@eslint/js": "10.0.1",
+    "@types/node": "22.20.7",
+    "eslint": "10.16.0",
+    "prettier": "3.10.2",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.75.0",
+    "vitest": "5.1.2"
+  }
+}
