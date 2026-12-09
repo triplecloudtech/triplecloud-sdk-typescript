@@ -369,9 +369,21 @@ export class StubDelivery {
 /** A tracer provider whose finished spans land in memory. */
 export class Spans {
   readonly exporter = new InMemorySpanExporter();
-  readonly #tracer = new TracerProvider({
+  readonly provider = new TracerProvider({
     spanProcessors: [new SimpleSpanProcessor({ exporter: this.exporter })],
-  }).getTracer("test");
+  });
+  readonly #tracer = this.provider.getTracer("test");
+
+  /** Run `body` inside a span named `name` that is active until the promise it returns settles. */
+  async runInSpanAsync<T>(name: string, body: () => Promise<T>): Promise<T> {
+    return this.#tracer.startActiveSpan(name, async (span) => {
+      try {
+        return await body();
+      } finally {
+        span.end();
+      }
+    });
+  }
 
   /** Run `body` inside a span named `name` that is active while it runs. */
   runInSpan<T>(name: string, body: () => T): T {

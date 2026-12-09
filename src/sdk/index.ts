@@ -5,11 +5,29 @@
  *
  * Decisions themselves are the evaluator's (`@triplecloud/sdk/evaluator`); this module brings
  * bundles in, checks them, and applies them. Each concern is a file, as in the Rust crate:
- * delivery, parameters, trace, runtime, pool, limits, guards, telemetry, verification and delta.
+ * delivery, parameters, trace, runtime, pool, limits, guards, telemetry, verification and delta;
+ * `agents` holds what the framework adapters share.
  *
  * @module
  */
 
+export {
+  AgentParameters,
+  AgentRun,
+  BYTES_PER_ESTIMATED_TOKEN,
+  DEFAULT_PRIORITY,
+  INSTRUMENTATION_SCOPE,
+  ModelCall,
+  ToolRefusedError,
+  UnregisteredModelError,
+  countRequestBytes,
+  estimateTokens,
+  readHttpStatus,
+  type AdapterOptions,
+  type AgentParametersFields,
+  type RecordedOutputs,
+  type RunSession,
+} from "./agents.js";
 export {
   BundleDeltaError,
   CopyOutsideBaseError,
