@@ -154,7 +154,10 @@ function checkUniformityUnit(raw: unknown): void {
   }
 }
 
-test("uniformity matches the vectors", () => {
+// Hashes id_count ids for each unit, which takes seconds on a shared CI runner.
+const UNIFORMITY_TIMEOUT_MS = 30_000;
+
+test("uniformity matches the vectors", { timeout: UNIFORMITY_TIMEOUT_MS }, () => {
   expect(UNIFORMITY.slot_count).toBe(SLOT_COUNT);
   expect(readNumber(UNIFORMITY.id_count) % SLOT_COUNT).toBe(0);
   const units = readArray(UNIFORMITY.units).map(
