@@ -90,6 +90,14 @@ export function takesLayer(decision: StudyDecision): boolean {
   }
 }
 
+/**
+ * Whether some arm of `decision`'s study overrides `parameter`, whatever arm the request is in:
+ * what reading tells a request in the study from one outside it.
+ */
+export function isStudyParameter(decision: StudyDecision, parameter: string): boolean {
+  return decision.study.arms.some((arm) => arm.parameters.has(parameter));
+}
+
 /** A config document evaluated for one request. */
 export interface EvaluatedConfig {
   readonly kind: "evaluated";
