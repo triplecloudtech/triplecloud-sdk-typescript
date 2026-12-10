@@ -82,7 +82,7 @@ function startSafeModeRuntime(): Promise<BundleDelivery> {
   });
 }
 
-test("an arm is exposed once per trace on the first read of a parameter it overrides", async () => {
+test("an arm is exposed once per trace and a per-call arm once per call", async () => {
   const runtime = await startRuntime();
   const spans = new Spans();
   const scope = runtime.joinTrace(new TraceIdentity({ traceId: TRACE_ID, sessionId: "session-4" }));
@@ -127,9 +127,54 @@ test("an arm is exposed once per trace on the first read of a parameter it overr
   for (const exposure of exposures) {
     expect(Object.values(exposure).map(String).join("\n")).not.toContain("session-4");
   }
-  // The second call of the trace exposes nothing again, the per-call study included: the exposure
-  // is once per trace, config and study.
-  expect(eventsNamed(spans.finished("second"), "feature_flag.evaluation")).toEqual([]);
+  // The second call is a unit of its own for the per-call study, so it is exposed again; the
+  // session study is exposed once per trace.
+  const secondExposures = eventsNamed(spans.finished("second"), "feature_flag.evaluation");
+  expect(secondExposures).toHaveLength(1);
+  expect(secondExposures[0]?.[attributes.FEATURE_FLAG_KEY]).toBe("support-agent/per-call");
+  expect(secondExposures[0]?.[attributes.FEATURE_FLAG_CONTEXT_ID]).not.toBe(FIRST_CALL_CONTEXT_ID);
+});
+
+test("a call in a baseline arm that overrides nothing is exposed", async () => {
+  // `control` holds all slots but the last, so the session lands in it.
+  const document = `{
+    "parameters": {"tone": "long"},
+    "studies": [
+      {"name": "tone", "unit": "session", "layer": "writer", "salt": "tone-v1",
+       "fallback": {"exclude": true},
+       "arms": [
+         {"name": "control", "slots": [0, 9999], "parameters": {}},
+         {"name": "short", "slots": [9999, 10000], "parameters": {"tone": "short"}}
+       ]}
+    ]
+  }`;
+  const stub = await StubDelivery.start(keyListBody(SIGNER));
+  stub.script(full(SIGNER.sign(payload(5, document)), "e5"));
+  const spans = new Spans();
+  try {
+    const runtime = new Runtime(await stub.startDelivery());
+    const scope = runtime.joinTrace(
+      new TraceIdentity({ traceId: TRACE_ID, sessionId: "session-4" }),
+    );
+
+    spans.runInSpan("call", () => {
+      const call = scope.beginCall(CONFIG);
+      const served = call.served;
+      expect(served?.kind).toBe("evaluated");
+      if (served?.kind === "evaluated") {
+        expect(served.studies[0]?.arm?.name).toBe("control");
+      }
+      expect(call.read(new Parameter("tone", z.string(), "")).value).toBe("long");
+      call.read(new Parameter("unrelated", z.int(), 0));
+    });
+  } finally {
+    await stub.stop();
+  }
+
+  const exposures = eventsNamed(spans.finished("call"), "feature_flag.evaluation");
+  expect(exposures).toHaveLength(1);
+  expect(exposures[0]?.[attributes.FEATURE_FLAG_VARIANT]).toBe("control");
+  expect(exposures[0]?.[attributes.FEATURE_FLAG_CONTEXT_ID]).toBe(SESSION_4_CONTEXT_ID);
 });
 
 test("an arm kept by the session ticket is exposed as from_ticket", async () => {

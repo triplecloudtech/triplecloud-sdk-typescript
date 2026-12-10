@@ -16,7 +16,12 @@ import { randomBytes } from "node:crypto";
 
 import { context as otelContext, propagation, type Context } from "@opentelemetry/api";
 
-import { RequestContext, type StudyDecision, type TicketKey } from "../evaluator/index.js";
+import {
+  isStudyParameter,
+  RequestContext,
+  type StudyDecision,
+  type TicketKey,
+} from "../evaluator/index.js";
 import type { BundleDelivery, HeldBundle } from "./delivery/index.js";
 import { computeCostUsd, type Guard, type HourlyCost, type Usage } from "./guards.js";
 import { RateLimitedError, type CapacityGrant, type RateBuckets } from "./limits.js";
@@ -318,7 +323,10 @@ export class TraceState {
   /** The runtime's last critical kill as the trace last saw it. */
   #seenCriticalKill: bigint | undefined;
   #nextCallSequence = 0;
-  /** The (config, study) pairs the trace has recorded an exposure for. */
+  /**
+   * The (config, study, call) the trace has recorded an exposure for. The call sequence is set
+   * only for a request-unit study, whose every call is a unit of its own.
+   */
   readonly #exposed = new Set<string>();
 
   constructor(replica: ReplicaState, identity: TraceIdentity) {
@@ -370,11 +378,9 @@ export class TraceState {
       this.ticket = issuedTicket;
     }
     // The exposure of a study that sets the guards, once the call is sure to begin. A defaulted
-    // guard is not recorded: every call reads it, so the event would only repeat what the call's
-    // own reads record.
-    if (guardValue.source.kind === "override") {
-      call.recordRead(guards.name, guardValue.source);
-    }
+    // guard is not recorded as defaulted: every call reads it, so the event would only repeat
+    // what the call's own reads record.
+    call.exposeStudiesOf(guards.name);
     return call;
   }
 
@@ -413,16 +419,17 @@ export class TraceState {
   }
 
   /**
-   * Record the exposure of `study` of `call`'s config unless the trace already has. The hashed
-   * unit is left out when the call does not know the unit's id: a ticket can keep a unit the call
-   * was not given.
+   * Record the exposure of `study` of `call`'s config unless the trace already has, or, for a
+   * request-unit study, unless this call already has. The hashed unit is left out when the call
+   * does not know the unit's id: a ticket can keep a unit the call was not given.
    */
   expose(call: CallDecision, study: StudyDecision): void {
     const held = call.bundle;
     if (study.arm === undefined || study.unit === undefined || held === undefined) {
       return;
     }
-    const key = JSON.stringify([call.config, study.study.name]);
+    const callSequence = study.unit === "llm_request" ? call.callSequence : null;
+    const key = JSON.stringify([call.config, study.study.name, callSequence]);
     if (this.#exposed.has(key)) {
       return;
     }
@@ -611,8 +618,9 @@ export class CallDecision {
   /**
    * The value of `parameter` for this call; in safe mode the default for `no_decision`.
    *
-   * An override from an arm the call is in records the exposure of that arm's study on the active
-   * span, the first time in the trace. A default served because the bundle does not hold the
+   * Reading a parameter that any arm of a study overrides, from a call in an arm of it, records
+   * the exposure of the call's arm on the active span: once per trace, or once per call for a
+   * request-unit study. A default served because the bundle does not hold the
    * config, its document is refused, or the override does not read into the declared type is
    * recorded on the active span as a `tc.parameter.defaulted` event with the reason.
    */
@@ -624,16 +632,8 @@ export class CallDecision {
 
   /** Record what reading `parameter` served, as `read` describes. */
   recordRead(parameter: string, source: ValueSource): void {
+    this.exposeStudiesOf(parameter);
     if (source.kind === "override") {
-      if (this.served?.kind !== "evaluated") {
-        return;
-      }
-      for (const study of this.served.studies) {
-        const isInArm = study.reason === "assigned" || study.reason === "from_ticket";
-        if (isInArm && study.arm?.parameters.has(parameter) === true) {
-          this.#trace.expose(this, study);
-        }
-      }
       return;
     }
     switch (source.reason) {
@@ -649,6 +649,23 @@ export class CallDecision {
       case "no_decision":
       case "not_overridden":
         return;
+    }
+  }
+
+  /**
+   * Record the exposure of every study the call is in an arm of that `parameter` belongs to,
+   * whatever its own arm serves: a baseline arm that overrides nothing is exposed as its study's
+   * other arms are, so the study's arms can be compared.
+   */
+  exposeStudiesOf(parameter: string): void {
+    if (this.served?.kind !== "evaluated") {
+      return;
+    }
+    for (const study of this.served.studies) {
+      const isInArm = study.reason === "assigned" || study.reason === "from_ticket";
+      if (isInArm && isStudyParameter(study, parameter)) {
+        this.#trace.expose(this, study);
+      }
     }
   }
 

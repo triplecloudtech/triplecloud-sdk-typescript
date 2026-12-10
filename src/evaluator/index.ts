@@ -44,6 +44,7 @@ export {
   type StudyUnit,
 } from "./document.js";
 export {
+  isStudyParameter,
   takesLayer,
   type AssignmentReason,
   type ConfigDecision,
